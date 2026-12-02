@@ -86,6 +86,19 @@ val cloneHatenaBookmarkPatch = resourcePatch(
                 "Duplicate provider authority after cloning"
             }
 
+            // The launcher has its own app_name label in 5.80.
+            // Keep the shared string resource and all other activity labels untouched.
+            val applications = document.getElementsByTagName("application")
+            require(applications.length == 1) { "Expected one Hatena 5.80 application" }
+            val application = applications.item(0) as Element
+            val activities = application.getElementsByTagName("activity")
+            val launchers = (0 until activities.length)
+                .mapNotNull { activities.item(it) as? Element }
+                .filter { it.getAttribute("android:name") == "$ORIGINAL.RootMenuActivity" }
+            require(launchers.size == 1) { "Expected one Hatena 5.80 launcher activity" }
+            application.setAttribute("android:label", "Hoshiori")
+            launchers.single().setAttribute("android:label", "Hoshiori")
+
             // Modify package last: all other preconditions were verified.
             manifest.setAttribute("package", CLONE)
         }
