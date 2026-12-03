@@ -132,6 +132,42 @@ val blockAdsInAppBrowserPatch = bytecodePatch(
 
         if (blockInAppBrowserAds == false) return@execute
 
+        // API 26+ target: the request overload identifies main frames. The
+        // superclass forwards ordinary navigation to the existing String overload.
+        val legacyNavigation = cls.methods.singleOrNull {
+            it.name == "shouldOverrideUrlLoading" &&
+                it.parameterTypes.map(CharSequence::toString) ==
+                    listOf("Landroid/webkit/WebView;", "Ljava/lang/String;") &&
+                it.returnType == "Z"
+        } ?: throw PatchException("Hatena article legacy navigation guard failed")
+        if (legacyNavigation.implementation?.registerCount != 6 ||
+            legacyNavigation.implementation?.instructions?.sumOf { it.codeUnits } != 64 ||
+            cls.methods.any { it.name == "shouldOverrideUrlLoading" &&
+                it.parameterTypes.map(CharSequence::toString) ==
+                    listOf("Landroid/webkit/WebView;", "Landroid/webkit/WebResourceRequest;") }
+        ) throw PatchException("Hatena article navigation shape guard failed")
+        val navigation = ImmutableMethod(
+            WEBVIEW_CLIENT, "shouldOverrideUrlLoading",
+            listOf(
+                ImmutableMethodParameter("Landroid/webkit/WebView;", null, null),
+                ImmutableMethodParameter("Landroid/webkit/WebResourceRequest;", null, null),
+            ), "Z", AccessFlags.PUBLIC.value, null, null,
+            ImmutableMethodImplementation(4, emptyList(), emptyList(), emptyList()),
+        ).toMutable()
+        navigation.addInstructions(0, """
+            invoke-static { p1, p2 }, ${HELPER}->blockReportNavigation(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z
+            move-result v0
+            if-eqz v0, :stock_navigation
+            return v0
+            :stock_navigation
+            invoke-super { p0, p1, p2 }, ${SUPER_CLIENT}->shouldOverrideUrlLoading(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z
+            move-result v0
+            return v0
+        """.trimIndent())
+        if (!mutable.methods.add(navigation)) {
+            throw PatchException("Could not append article navigation guard")
+        }
+
         // New virtual method: null from the helper means allow via the superclass.
         // The helper internally catches Throwable and returns null on all failures.
         val intercept = ImmutableMethod(
