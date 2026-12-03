@@ -53,6 +53,29 @@ val blockAdsInAppBrowserPatch = bytecodePatch(
     extendWith("extensions/adblock.mpe")
 
     execute {
+        // setupView configures only the article WebView, before its first navigation.
+        val setupClass = "Lcom/hatena/android/bookmark/extensions/WebViewExtensionsKt;"
+        val setup = classDefBy(setupClass).methods.singleOrNull {
+            it.name == "setupView" &&
+                it.parameterTypes.map(CharSequence::toString) ==
+                    listOf("Lcom/hatena/android/bookmark/presentation/activity/WebViewActivity;") &&
+                it.returnType == "V"
+        } ?: throw PatchException("Hatena 5.80 article setupView signature guard failed")
+        val setupImpl = setup.implementation ?: throw PatchException("Missing setupView code")
+        val setupInsns = setupImpl.instructions.toList()
+        if (setupImpl.registerCount != 7 || setupInsns.sumOf { it.codeUnits } != 288 ||
+            (setupInsns.getOrNull(34) as? ReferenceInstruction)?.reference?.toString() !=
+                "Landroid/webkit/WebSettings;->setLoadWithOverviewMode(Z)V" ||
+            (setupInsns.getOrNull(35) as? ReferenceInstruction)?.reference?.toString() !=
+                "Landroid/webkit/WebSettings;->setUseWideViewPort(Z)V" ||
+            (setupInsns.getOrNull(36) as? ReferenceInstruction)?.reference?.toString() !=
+                "Landroid/webkit/WebSettings;->setDomStorageEnabled(Z)V"
+        ) throw PatchException("Hatena 5.80 article WebView settings guard failed")
+        mutableClassDefBy(setupClass).methods.single {
+            it.name == "setupView" && it.parameterTypes.size == 1
+        }.addInstructions(37,
+            "invoke-static { p0, v0 }, Ldev/rikunode/adblock/ArticleMobileView;->apply(Landroid/content/Context;Landroid/webkit/WebSettings;)V")
+
         val cls = classDefBy(WEBVIEW_CLIENT)
         if (cls.type != WEBVIEW_CLIENT || cls.superclass != SUPER_CLIENT) {
             throw PatchException("Hatena 5.80 article WebView class/superclass guard failed")
